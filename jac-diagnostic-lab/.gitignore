@@ -8,3 +8,10 @@ captures/
 .cxx/
 *.log
 evidence/captured/
+tools/captura-*.csv
+tools/canids-*.csv
+tools/can-*.csv
+tools/dids-*.json
+tools/ecus.json
+tools/ids_vistos.json
+tools/__pycache__/

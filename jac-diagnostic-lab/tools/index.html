@@ -1,0 +1,65 @@
+<!doctype html>
+<html lang="es"><meta charset="utf-8"><title>JAC — captura guiada</title>
+<style>
+ body{margin:0;background:#0f1216;color:#e8edf2;font:16px system-ui,sans-serif}
+ #banner{padding:28px;text-align:center;font-size:54px;font-weight:800;background:#2b3138;transition:background .15s}
+ #banner small{display:block;font-size:22px;font-weight:500;opacity:.85;margin-top:6px}
+ .act{background:#c62828!important}.rel{background:#2e7d32!important}.idle{background:#37474f!important}
+ #bar{height:10px;background:#111}#bar div{height:100%;width:0;background:#ffd54f}
+ #top{display:flex;gap:12px;align-items:center;padding:10px 16px;flex-wrap:wrap}
+ button{font-size:18px;padding:10px 22px;border:0;border-radius:8px;background:#ffd54f;font-weight:700;cursor:pointer}
+ .kv{background:#1a2027;border-radius:8px;padding:6px 12px}.kv b{font-size:20px}
+ .bad{color:#ff6e6e}canvas{width:calc(100% - 32px);margin:4px 16px;background:#161b21;border-radius:8px;display:block}
+ #res{padding:8px 16px;font-size:18px}
+</style>
+<div id="banner" class="idle">Pulsa «INICIAR» <small>Vehículo DETENIDO · freno de mano puesto · punto muerto</small></div>
+<div id="bar"><div id="prog"></div></div>
+<div id="top">
+ <button id="go">INICIAR SECUENCIA</button>
+ <span class="kv">RPM <b id="vr">–</b></span><span class="kv">Pedal D <b id="vd">–</b>%</span>
+ <span class="kv">Pedal E <b id="ve">–</b>%</span><span class="kv">Carga <b id="vc">–</b>%</span>
+ <span class="kv">Volt <b id="vv">–</b> V</span>
+ <span class="kv">E=0 con pedal ≠ 0: <b id="an" class="bad">0</b></span>
+ <span id="st"></span>
+</div>
+<canvas id="c1" height="170"></canvas><canvas id="c2" height="170"></canvas><canvas id="c3" height="120"></canvas>
+<div id="res"></div>
+<script>
+let data=[],since=0,ac=null,lastStep=-1,anom=0,t0step=0;
+const $=id=>document.getElementById(id);
+function beep(n){ac=ac||new AudioContext();for(let i=0;i<n;i++){const o=ac.createOscillator(),g=ac.createGain();
+ o.frequency.value=n==2?1200:700;o.connect(g);g.connect(ac.destination);g.gain.value=.25;
+ const t=ac.currentTime+i*.3;o.start(t);o.stop(t+.18)}}
+$('go').onclick=()=>{ac=ac||new AudioContext();data=[];since=0;anom=0;lastStep=-1;fetch('/start',{method:'POST'});$('res').textContent=''};
+function draw(cv,series,ymax,labels){
+ const c=cv.getContext('2d');cv.width=cv.clientWidth;const W=cv.width,Hh=cv.height;c.clearRect(0,0,W,Hh);
+ const T=data.slice(-300);if(T.length<2)return;const x0=T[0].t,x1=T[T.length-1].t||x0+1;
+ const X=t=>(t-x0)/(x1-x0||1)*(W-10)+5,Y=v=>Hh-6-(v/ymax)*(Hh-14);
+ T.forEach((p,i)=>{if(i&&(p.fase.startsWith('freno')&&!p.fase.includes('suelta')||p.fase=='acel')){c.fillStyle=p.fase=='freno'?'rgba(198,40,40,.25)':'rgba(255,193,7,.2)';c.fillRect(X(T[i-1].t),0,X(p.t)-X(T[i-1].t)+1,Hh)}});
+ series.forEach(([k,col])=>{c.strokeStyle=col;c.lineWidth=2;c.beginPath();let s=false;
+  T.forEach(p=>{if(p[k]==null){s=false;return}const x=X(p.t),y=Y(p[k]);s?c.lineTo(x,y):c.moveTo(x,y);s=true});c.stroke()});
+ T.forEach(p=>{if(p.pedal_e===0&&p.pedal_d>0){c.fillStyle='#ff1744';c.beginPath();c.arc(X(p.t),Y(0),5,0,7);c.fill()}});
+ c.fillStyle='#9aa7b3';c.font='13px sans-serif';c.fillText(labels,8,14);
+}
+async function tick(){
+ try{const r=await (await fetch('/data?since='+since)).json();
+  r.new.forEach(p=>{data.push(p);if(p.pedal_e===0&&p.pedal_d>0)anom++});since=r.n;
+  const l=data[data.length-1];if(l){$('vr').textContent=l.rpm??'–';$('vd').textContent=l.pedal_d??'–';$('ve').textContent=l.pedal_e??'–';
+   $('vc').textContent=l.carga??'–';$('vv').textContent=l.volt??'–'}
+  $('an').textContent=anom;$('st').textContent=r.status+(r.csv?' · '+r.csv:'');
+  const b=$('banner'),s=r.step;
+  if(r.running&&s){const tono=s.tono;b.className=tono==2?'act':'rel';
+   b.innerHTML=s.txt+'<small>'+s.left+' s · paso '+(s.i+1)+'/'+s.total+'</small>';
+   $('prog').style.width=((s.dur-s.left)/s.dur*100)+'%';
+   if(s.i!=lastStep){lastStep=s.i;beep(tono)}}
+  else if(r.dtc){b.className='idle';b.innerHTML='LISTO ✔<small>Secuencia terminada</small>';
+   $('res').innerHTML='DTC almacenados: <b>'+(r.dtc.almacenados.join(', ')||'ninguno')+'</b> · pendientes: <b>'+(r.dtc.pendientes.join(', ')||'ninguno')+
+   '</b><br>Muestras con pedal E = 0 mientras D ≠ 0: <b class="bad">'+anom+'</b> de '+data.length}
+  else if(!r.running&&r.status.startsWith('secuencia en curso')){b.className='idle';b.innerHTML='Prepárate…<small>empieza en unos segundos</small>'}
+  draw($('c1'),[['rpm','#4fc3f7']],3500,'RPM (rojo=freno, ámbar=acelerar)');
+  draw($('c2'),[['pedal_d','#ffb74d'],['pedal_e','#ba68c8']],100,'Pedal D (naranja) y E (morado) %  · punto rojo = E cae a 0');
+  draw($('c3'),[['carga','#81c784']],100,'Carga motor %');
+ }catch(e){}
+ setTimeout(tick,200)}
+tick();
+</script></html>
