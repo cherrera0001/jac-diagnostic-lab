@@ -1,5 +1,44 @@
 # Changelog
 
+## v1.20.0 — 2026-11-24 (JAC Diagnostic Lab) — SPEC-035: captura resiliente e informe fiable (Fase 1)
+
+Origen: revisión crítica del informe `jac-informe-1.pdf`. Especificación en `specs/035-capture-resilience-and-report/spec.md`.
+
+- **R1/R2 — Captura resiliente (`bt/LinkRecoveryPolicy.kt`, `LabController.kt`):** antes la prueba terminaba a las 5 rondas sin respuesta y la reconexión nunca se usaba dentro de la captura (29 `DISCONNECTED` seguidos). Ahora, tras 3 rondas perdidas se reabre el transporte y se reinicializa el ELM sin salir de la prueba, con espera creciente (2→10 s), hasta 10 intentos fallidos o 5 min de corte. Cada corte se registra con hora, motivo, duración, intentos y resultado (evento `ENLACE` en CSV/cronología/informe); el hueco no se rellena. La reconexión manual y la de la captura comparten `relink()`.
+- **R3 — Sin contradicciones:** la presión de riel mínima de la captura entra en el diferencial; con 3290 kPa deja de decir «sin caída confirmada de riel».
+- **R4/R5 — Cronología y gráficos:** tabla de eventos (hora, km/h, RPM, pedal D/E, riel; último valor ≤ 2 s antes) y línea de tiempo de −6 s a +4 s por evento (hasta 6) en el PDF (`report/EventTimeline.kt`, bloque `Chart`).
+- **R6/R7 — Valores no válidos y límites del perfil (`report/ValueValidity.kt`):** PID 61/62 con byte 0 (−125 %) se rotula «no válido»; las medidas que el perfil de 8 PIDs no lee salen «FUERA DE PERFIL», no como falla.
+- **R8 — Relato del conductor (`report/DriverNarrative.kt`, pestaña Informe):** marcha, embrague, temperatura, síntoma y notas; opcional, persistente y solo aparece en el informe si se llena.
+- **Pruebas:** 22 nuevas (`LinkRecoveryPolicyTest`, `EventTimelineTest`, `ValueValidityTest`, `WorkshopReportPhase1Test`); 221 en total, 0 fallos. Lint: 0 errores, 45 avisos preexistentes. Versión `1.20.0` (`versionCode` 41).
+- **Pendiente de validar en vehículo:** la recuperación del enlace usa el stack Bluetooth real y el dibujo de los gráficos del PDF usa `android.graphics`; ninguno se puede ejercitar en pruebas JVM. SHA-256: `999221fa962af79e720f3bb09aa58b8d5167656b117e5e5ad9e99c9d7a3c4e4a`
+
+## v1.19.4 — 2026-11-24 (JAC Diagnostic Lab) — Android Auto: tablero de una sola fila
+
+- **`car/CarDashboardModel.glanceTiles` + `JacCarDashboardScreen`:** la grilla del auto muestra 3 mosaicos en una fila (Motor, Refrigerante con la tensión ECU en su línea de estado, Estado/DTC) para que no se corte la segunda fila en pantallas de poca altura. Si el DPF está regenerando, «DPF regenera · No apagar» reemplaza al de refrigerante. Turbo/riel, DPF y temperaturas siguen en la vista de detalle (clic en Motor o Refrigerante).
+- Pruebas nuevas en `CarDashboardModelTest`. Versión `1.19.4` (`versionCode` 40). Instalada en el teléfono; **pendiente de validar visualmente en DHU y en la JAC T8**. SHA-256: `2d6c87a6ba67b16d911618922e0509a9e8487c3b7459fb7b078f3123480deee4`
+
+## v1.19.3 — 2026-11-24 (JAC Diagnostic Lab) — Android Auto: rediseño del tablero
+
+- **Hallazgo con el Desktop Head Unit:** con la categoría `POI` (v1.19.2) y «Fuentes desconocidas» activa, Android Auto detecta `JacCarAppService` (`GH.AppNotifier: Posting notification for new app`) y la app abre.
+- **Mosaicos (`car/CarTileRenderer.kt`):** tarjeta de 256 px con valor grande, unidad y estado dentro de la imagen (se recorta con «…»); el título pasa a una palabra (`Motor`, `Refrigerante`, `Turbo`…) y se elimina el subtítulo, así las 2 filas caben sin desplazar y nada se trunca.
+- **Ícono de app:** manómetro ámbar sobre fondo oscuro en lugar del rectángulo amarillo; se ve en la cabecera y en el dock de Android Auto.
+- Versión `1.19.3` (`versionCode` 39). Pendiente de validar en la pantalla de la JAC T8. SHA-256: `c5e4de0a0f913bb6aeec381d5ff6a0fbee04d4e2c331ae638bb631613306d822`
+
+## v1.19.2 — 2026-11-24 (JAC Diagnostic Lab) — Android Auto: categoría POI
+
+- **`AndroidManifest.xml`:** el `CarAppService` pasa de la categoría `androidx.car.app.category.IOT` a `androidx.car.app.category.POI`. Con la v1.19.1 Android Auto 18.1 ya listaba el paquete pero la app no aparecía en el selector del vehículo.
+- Prueba `r25` actualizada. Versión `1.19.2` (`versionCode` 38). Pendiente de validar en la pantalla de la JAC T8.
+
+## v1.19.1 — 2026-11-24 (JAC Diagnostic Lab) — Auditoría y corrección de compatibilidad con Android Auto
+
+- **`AndroidManifest.xml`:** la clave de metadatos era incorrecta (`androidx.car.app.minCarAppApiLevel`); ahora es `androidx.car.app.minCarApiLevel` (valor `1`). El servicio declara `android:icon` y la app usa `@mipmap/ic_launcher` (nuevos íconos adaptativos y `ic_car_status`).
+- **`build.gradle.kts`:** agrega `androidx.car.app:app-projected:1.7.0`, necesario para proyectar en Android Auto.
+- **`JacCarAppService`:** `onCreateSession(SessionInfo)`; la tira de acciones de la grilla tiene una sola acción con título y la segunda solo con ícono (`ACTIONS_CONSTRAINTS_SIMPLE` lanzaba `IllegalArgumentException` con dos títulos); textos vacíos protegidos; la acción «Conectar» comprueba `BLUETOOTH_CONNECT`/`BLUETOOTH_SCAN` y avisa en la pantalla del auto si faltan.
+- **Verificado sin cambios:** `automotive_app_desc.xml` con `<uses name="template" />`, categoría `IOT`, `createHostValidator()` (todos los hosts en debug, lista de hosts conocidos en release). No se requiere `ACCESS_SURFACE` (la app no usa superficie).
+- **Pruebas:** `r25` ampliada y regresión de la tira de acciones; `:app:testDebugUnitTest` y `:app:assembleDebug` en verde. Versión `1.19.1` (`versionCode` 37).
+- **Uso:** en Android Auto activar Opciones de desarrollador y «Fuentes desconocidas» para que la app aparezca en el selector.
+- SHA-256: `446c795c374db9b2bd86a1294bdb5cbffb26c37d1decddf1b2486dfd65f9aa76`
+
 ## v1.19.0 — 2026-11-22 (JAC Diagnostic Lab) — SPEC-034 R7–R11: Combustible estimado, captura continua en segundo plano, Set Crítico de 8 PIDs y Diagnóstico Diferencial
 
 - **Trazabilidad GitHub Issues / Projects:** revisión de `#1 (SAFE-001)` (OPEN, `P0/diag/safety`, Project #22 `JAC T8 / C4A Automotive Security`) y mapeo formal en `specs/034-evidence-engine-mvp/spec.md`.
