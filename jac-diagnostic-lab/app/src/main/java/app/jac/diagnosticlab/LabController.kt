@@ -95,6 +95,7 @@ import app.jac.diagnosticlab.dynamic.TraceEvent
 import app.jac.diagnosticlab.dynamic.TraceFrame
 import app.jac.diagnosticlab.obd.Mode06Decoder
 import app.jac.diagnosticlab.obd.Mode06Result
+import app.jac.diagnosticlab.dynamic.PedalSequence
 import app.jac.diagnosticlab.obd.Mode09Decoder
 import app.jac.diagnosticlab.obd.MonitorState
 import app.jac.diagnosticlab.obd.PidCatalog
@@ -1488,6 +1489,7 @@ class LabController(private val app: Application) {
     }
 
     private fun cueFor(testId: String, elapsedMs: Long): String? {
+        if (testId == PedalSequence.ID) return PedalSequence.cue(elapsedMs)
         if (testId == "SNAP") {
             val t = elapsedMs / 1000
             return when (t) {

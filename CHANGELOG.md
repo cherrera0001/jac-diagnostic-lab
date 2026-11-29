@@ -1,5 +1,16 @@
 # Changelog
 
+## v1.21.0 — 2026-11-28 (JAC Diagnostic Lab) — SPEC-036: capacidades de la herramienta de PC en la app
+
+Origen: sesión con `tools/pc_obd.py` y `tools/web_obd.py` (PC por BLE). Especificación en `specs/036-pc-capabilities-in-app/spec.md`.
+
+- **R1 — Prueba «Pedales: freno, embrague y acelerador» (`dynamic/PedalSequence.kt`):** 109 s, un solo multi-PID (`0C 49 4A 04 0D 42`). 5 × freno, 3 × embrague, 3 × acelerador suave y 10 s quieto, con aviso en pantalla.
+- **R2 — Aviso sonoro (`ui/AppShell.kt`):** 2 pitidos cuando hay que pisar o acelerar (aviso rojo) y 1 cuando hay que soltar. Permite hacer la secuencia sin mirar la pantalla.
+- **R3 — Caídas de la pista E del pedal (`PedalTrackAnalysis`):** corrige un fallo de la prueba `BRAKE`, que descartaba `E ≤ 1` al calcular la relación D/E y **escondía** las caídas de E a 0 %. Ahora se cuentan, con porcentaje e intervalo mediano, y aparecen como métrica y evento `PISTA E A 0` en la prueba. Texto siempre «no concluyente»: no se atribuye el corte a este dato.
+- **Datos que lo motivan:** en la JAC T8 la pista E cayó a 0 en 35 de 894 muestras (3,9 %), con intervalos regulares (≈1,25 s) y también en reposo.
+- **Pruebas:** 8 nuevas (`PedalSequenceTest`); 229 en total, 0 fallos. Lint sin errores. Versión `1.21.0` (`versionCode` 42).
+- **Pendiente de validar en vehículo:** el sonido y el orden de los avisos solo se comprueban en el teléfono. **No incluido todavía:** identificación UDS 22 de la ECU (R4 de la especificación), porque exige tocar el parser y debe probarse en el coche.
+
 ## v1.20.0 — 2026-11-24 (JAC Diagnostic Lab) — SPEC-035: captura resiliente e informe fiable (Fase 1)
 
 Origen: revisión crítica del informe `jac-informe-1.pdf`. Especificación en `specs/035-capture-resilience-and-report/spec.md`.

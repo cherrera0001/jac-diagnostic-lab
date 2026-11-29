@@ -37,6 +37,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -791,6 +792,19 @@ private fun RunningTest(state: LabState, title: String, durationMs: Long?, road:
         Text("${state.testElapsedMs / 1000} / ${durationMs / 1000} s", color = Text2, fontSize = 13.sp)
     } else {
         Text("Grabando · ${state.testElapsedMs / 1000} s · %.1f actualizaciones/s".format(state.testHz), color = Text2, fontSize = 13.sp)
+    }
+    // SPEC-036 R2: aviso sonoro al cambiar el aviso. 2 pitidos si hay que actuar (¡…), 1 si hay que soltar.
+    LaunchedEffect(state.testCue) {
+        val cue = state.testCue ?: return@LaunchedEffect
+        val tone = android.media.ToneGenerator(android.media.AudioManager.STREAM_MUSIC, 90)
+        try {
+            repeat(if (cue.startsWith("¡")) 2 else 1) {
+                tone.startTone(android.media.ToneGenerator.TONE_PROP_BEEP, 180)
+                kotlinx.coroutines.delay(300)
+            }
+        } finally {
+            tone.release()
+        }
     }
     state.testCue?.let { cue ->
         val urgent = cue.startsWith("¡")

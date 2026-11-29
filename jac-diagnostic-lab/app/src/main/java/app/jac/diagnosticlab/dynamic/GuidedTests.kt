@@ -105,6 +105,16 @@ object GuidedTests {
             ),
         ) { m -> stationary(m) ?: running(m) },
         GuidedTest(
+            PedalSequence.ID, "Pedales: freno, embrague y acelerador (SPEC-036)", TestContext.STATIONARY, PedalSequence.totalMs,
+            listOf(0x0C, 0x49, 0x4A, 0x04, 0x0D, 0x42),
+            "Detenido, freno de mano puesto, NEUTRO, motor en ralentí. Nadie delante. Acelerador suave (≤ 2000 rpm).",
+            listOf(
+                "Siga los avisos en pantalla; suena 2 pitidos para pisar y 1 para soltar.",
+                "Orden: 5 veces freno, 3 veces embrague, 3 veces acelerador, y 10 s quieto.",
+                "La app mide si la pista E del pedal cae a 0 mientras la D es normal. Es un dato, no una causa: no lee el interruptor de freno.",
+            ),
+        ) { m -> stationary(m) ?: running(m) },
+        GuidedTest(
             "ROAD", "Registro en ruta / banco de rodillos", TestContext.ROAD, null,
             listOf(0x0C, 0x0D, 0x04, 0x49, 0x61, 0x62, 0x42, 0x05, 0x70, 0x6D, 0x59, 0x7A, 0x8B, 0x78, 0x5E, 0x2F, 0x0B, 0x10),
             "Solo con un acompañante que opere el teléfono, o en banco de rodillos. El conductor no toca el teléfono. " +
@@ -173,12 +183,35 @@ object GuidedTests {
             "SNAP" -> snap(frames)
             "ELECTRIC" -> electric(frames)
             "BRAKE" -> brake(frames)
+            PedalSequence.ID -> pedals(frames)
             else -> road(frames)
         }
         val allEvents = (events + manualEvents).sortedBy { it.atMs }
         val verdict = if (frames.size < 5) HealthStatus.NO_DATA else worst(metrics, allEvents)
         return TestResult(test.id, test.title, start, dur, frames.size, hz(frames), metrics, allEvents, verdict,
             if (frames.size < 5) "Muy pocas muestras (${frames.size}). Repetir con el enlace estable." else summary)
+    }
+
+    /** SPEC-036: freno, embrague y acelerador con aviso sonoro; mide coherencia D/E y caídas de E. */
+    private fun pedals(fr: List<TraceFrame>): Triple<List<TestMetric>, List<TraceEvent>, String> {
+        val d = vals(fr, PEDAL); val rpm = vals(fr, RPM); val volt = vals(fr, VOLT)
+        val ratios = PedalTrackAnalysis.ratios(fr)
+        val rm = mean(ratios); val rs = std(ratios)
+        val ratioBad = rm != null && rs != null && rm > 0 && rs / rm > 0.12
+        val dr = PedalTrackAnalysis.dropouts(fr)
+        val metrics = listOf(
+            TestMetric("Pedal D máximo", d.maxOrNull(), "%", if (d.isEmpty()) HealthStatus.NO_DATA else HealthStatus.INFO, "Con la secuencia completa debe subir en las 3 aceleraciones."),
+            TestMetric("RPM máximas", rpm.maxOrNull(), "rpm", if (rpm.isEmpty()) HealthStatus.NO_DATA else HealthStatus.INFO),
+            TestMetric("Relación pistas D/E (sin caídas)", rm, "", if (rm == null) HealthStatus.NO_DATA else st(ratioBad, false),
+                if (rs != null && rm != null) "Variación %.0f %%. Las dos pistas deben moverse en proporción fija.".format(Locale.ROOT, rs / rm * 100) else ""),
+            TestMetric("Tensión mínima", volt.minOrNull(), "V", if (volt.isEmpty()) HealthStatus.NO_DATA else st(volt.min() < 12.0, volt.min() < 13.0)),
+        ) + PedalTrackAnalysis.metrics(fr)
+        val summary = when {
+            d.isEmpty() -> "Sin lecturas del pedal. Repetir con el enlace estable."
+            dr.count == 0 -> "No se vieron caídas de la pista E. No descarta el interruptor de freno ni el de embrague: esta prueba no los lee; medirlos con multímetro."
+            else -> "Observable: la pista E del pedal cayó a 0 % en ${dr.count} de ${dr.samples} muestras con D normal. No concluyente: no se atribuye el corte a este dato. Falta medir el interruptor de freno y el de embrague (multímetro) y leer el cuadro congelado."
+        }
+        return Triple(metrics, PedalTrackAnalysis.events(fr), summary)
     }
 
     /**
@@ -210,7 +243,7 @@ object GuidedTests {
             if (!pressed) inHold = false
         }
         val e = vals(fr, "4A")
-        val ratios = fr.mapNotNull { f -> val a = f.values[PEDAL]; val b = f.values["4A"]; if (a != null && b != null && b > 1) a / b else null }
+        val ratios = PedalTrackAnalysis.ratios(fr)
         val rm = mean(ratios); val rs = std(ratios)
         val ratioBad = rm != null && rs != null && rm > 0 && rs / rm > 0.12
         val metrics = listOf(
@@ -221,12 +254,13 @@ object GuidedTests {
             TestMetric("Relación pistas D/E", rm, "", if (rm == null) HealthStatus.NO_DATA else st(ratioBad, false),
                 if (rs != null && rm != null) "Variación %.0f %%. Las dos pistas deben moverse en proporción fija.".format(Locale.ROOT, rs / rm * 100) else ""),
             TestMetric("Pista E mínima", e.minOrNull(), "%", if (e.isEmpty()) HealthStatus.NO_DATA else HealthStatus.INFO),
-        )
+        ) + PedalTrackAnalysis.metrics(fr)
         val summary = when {
             held == 0 -> "No se detectó acelerador mantenido. Repetir siguiendo los pasos."
             cuts > 0 -> "Observable: la RPM cayó $cuts vez/veces al frenar con el acelerador pisado. Inferencia (no confirmada): la ECU pudo reaccionar a una señal de freno; también explican la caída el corte por plausibilidad APP, el soltar el pedal o una estrategia de la calibración. Falta medir: estado eléctrico de AMBOS contactos del interruptor de freno (equipo externo) y leer DTC/freeze frame. Con P0579/P2299 priorizar el protocolo estacionario."
             else -> "Observable: no hubo caída de RPM al frenar en $held intento(s). No demuestra que la ECU no reciba el freno: la calibración puede no cortar en esta condición. Falta medir: ambos contactos del interruptor de freno con multímetro/osciloscopio y que enciendan las luces de freno."
         }
+        events += PedalTrackAnalysis.events(fr)
         return Triple(metrics, events, summary + if (ratioBad) " Las pistas del pedal no se mueven en proporción: revisar el pedal." else "")
     }
 
