@@ -236,7 +236,7 @@ object GuidedTests {
                 if (r > peak) peak = r
                 if (peak > 1250 && r < peak - 350) {
                     cuts++
-                    events += TraceEvent(f.atMs, "CORTE POR FRENO", "RPM %.0f → %.0f con el acelerador aún pisado (%.0f %%)".format(Locale.ROOT, peak, r, p))
+                    events += TraceEvent(f.atMs, "CAÍDA DE RPM CON DEMANDA", "RPM %.0f → %.0f con el acelerador aún pisado (%.0f %%). Observación: no prueba el estado eléctrico del freno.".format(Locale.ROOT, peak, r, p))
                     peak = r
                 }
             }
@@ -367,7 +367,7 @@ object GuidedTests {
 
     /**
      * Ruta: estadísticas y detección automática de eventos.
-     * CORTE DE POTENCIA: pedal ≥ 20 % sostenido y el torque real cae ≥ 30 puntos en ≤ 1,5 s con velocidad > 5 km/h.
+     * CAÍDA DE RPM CON DEMANDA (antes «CORTE DE POTENCIA»): pedal ≥ 20 % sostenido y el torque real cae ≥ 30 puntos en ≤ 1,5 s con velocidad > 5 km/h. Etiqueta observacional, no causa.
      */
     fun road(fr: List<TraceFrame>): Triple<List<TestMetric>, List<TraceEvent>, String> {
         val events = mutableListOf<TraceEvent>()
@@ -390,7 +390,7 @@ object GuidedTests {
                 val pedalHeld = prior.mapNotNull { it.values[PEDAL] }.all { it >= 15 }
                 if (maxTq != null && maxTq - tq >= 30 && pedalHeld) {
                     lastCut = f.atMs
-                    events += TraceEvent(f.atMs, "CORTE DE POTENCIA", "Torque %.0f→%.0f %% con pedal %.0f %% a %.0f km/h (posible SAFE-001)".format(maxTq, tq, pedal, spd))
+                    events += TraceEvent(f.atMs, "CAÍDA DE RPM CON DEMANDA", "Torque %.0f→%.0f %% con pedal %.0f %% a %.0f km/h (observación; no confirma freno ni pieza)".format(maxTq, tq, pedal, spd))
                 }
             }
             val v = f.values[VOLT]
@@ -427,7 +427,7 @@ object GuidedTests {
         }
         events.sortBy { it.atMs }
         val spd = vals(fr, SPEED)
-        val cuts = events.count { it.kind == "CORTE DE POTENCIA" }
+        val cuts = events.count { it.kind == "CAÍDA DE RPM CON DEMANDA" || it.kind == "CORTE DE POTENCIA" }
         val metrics = listOf(
             TestMetric("Distancia estimada", distanceKm, "km", HealthStatus.INFO, "Integrada de la velocidad OBD."),
             TestMetric("Velocidad máxima", spd.maxOrNull(), "km/h", HealthStatus.INFO),

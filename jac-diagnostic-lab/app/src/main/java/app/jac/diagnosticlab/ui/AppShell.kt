@@ -883,14 +883,25 @@ private fun DataTab(state: LabState) {
         }
     }
     if (state.mode06.isNotEmpty()) {
-        val failed = state.mode06.count { !it.passed }
+        val failed = state.mode06.count { it.status.isVehicleFaultCandidate }
+        val dataIssues = state.mode06.count { it.status.isDataQualityIssue }
         SectionTitle("Autopruebas internas (Mode 06)")
         Row(verticalAlignment = Alignment.CenterVertically) {
-            Text("${state.mode06.size - failed}/${state.mode06.size}", color = tone(if (failed == 0) HealthStatus.OK else HealthStatus.CHECK), fontSize = 22.sp, fontWeight = FontWeight.Bold)
+            Text(
+                "${state.mode06.size - failed - dataIssues}/${state.mode06.size}",
+                color = tone(if (failed == 0) HealthStatus.OK else HealthStatus.CHECK),
+                fontSize = 22.sp,
+                fontWeight = FontWeight.Bold,
+            )
             Spacer(Modifier.width(10.dp))
-            Text("dentro de los límites de la ECU", color = Text2, fontSize = 14.sp)
+            Text("OK · $failed fuera · $dataIssues calidad de dato", color = Text2, fontSize = 14.sp)
         }
-        state.mode06.filter { !it.passed }.forEach { m -> Text("● ${m.monitorName}: ${Present.value(m.value, m.unit).first} ${m.unit}", color = tone(HealthStatus.CHECK), fontSize = 13.sp) }
+        state.mode06.filter { it.status.isVehicleFaultCandidate }.forEach { m ->
+            Text("● ${m.monitorName}: ${Present.value(m.value, m.unit).first} ${m.unit}", color = tone(HealthStatus.CHECK), fontSize = 13.sp)
+        }
+        state.mode06.filter { it.status.isDataQualityIssue }.take(8).forEach { m ->
+            Text("○ ${m.monitorName}: ${m.status.label}", color = tone(HealthStatus.INFO), fontSize = 12.sp)
+        }
     }
     state.vehicleInfo?.let { v ->
         SectionTitle("Computador del motor")

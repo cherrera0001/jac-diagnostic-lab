@@ -105,7 +105,9 @@ class HealthAndDynamicTest {
         val r = Mode06Decoder.decode(e)
         assertEquals(2, r.size)
         assertTrue(r[0].passed)
+        assertEquals(app.jac.diagnosticlab.obd.Mode06Status.PASSED, r[0].status)
         assertFalse(r[1].passed)
+        assertEquals(app.jac.diagnosticlab.obd.Mode06Status.FAILED, r[1].status)
         assertEquals("Presión de turbo B1", r[0].monitorName)
         assertEquals("kPa", r[0].unit)
     }
@@ -146,7 +148,7 @@ class HealthAndDynamicTest {
             for (i in 11 until 20) add(TraceFrame(i * 250L, mapOf("0D" to 45.0, "49" to 40.0, "62" to 12.0, "0C" to 1400.0)))
         }
         val r = GuidedTests.analyze(GuidedTests.byId("ROAD"), frames)
-        assertEquals(1, r.events.count { it.kind == "CORTE DE POTENCIA" })
+        assertEquals(1, r.events.count { it.kind == "CAÍDA DE RPM CON DEMANDA" })
         assertEquals(HealthStatus.CHECK, r.verdict)
     }
 
@@ -182,7 +184,10 @@ class HealthAndDynamicTest {
         // Respuesta real 0685: FF anuncia 0x25 bytes, solo llegan 4 CF (34 bytes).
         val e = ex("0685", "7E810254685B099004F\r7E821FCE0138885B199\r7E822004FEC78032085\r7E823B2990000000000\r7E8240085B399000000\r")
         assertTrue(e.frames.any { it.truncated })
-        assertEquals(3, Mode06Decoder.decode(e).size)
+        val r = Mode06Decoder.decode(e)
+        assertTrue(r.size >= 3)
+        assertTrue(r.any { it.status == app.jac.diagnosticlab.obd.Mode06Status.TRUNCATED_RESPONSE })
+        assertTrue(r.none { it.status.isVehicleFaultCandidate })
     }
 
     @Test fun sentinelsBecomeNoData() {

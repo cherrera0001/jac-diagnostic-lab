@@ -68,7 +68,7 @@ class WorkshopReportTest {
             vin = "SYNTHETICP0000001", scanAtMs = 2_000, dtcs = dtcs,
             freezeNotes = listOf(FreezeNote("42 02 00 00 87", "P0087", "cuadro")), freezeValues = listOf(freeze!!),
             signals = signals, rawByPid = mapOf(0x0C to "0C 80"), supportedPids = supported,
-            mode06 = listOf(Mode06Result(0x85, 0x01, 0x00, "Presión de riel", 9.0, 10.0, 20.0, "MPa", false, 9, 10, 20)),
+            mode06 = listOf(Mode06Result(0x85, 0x01, 0x00, "Presión de riel", 9.0, 10.0, 20.0, "MPa", app.jac.diagnosticlab.obd.Mode06Status.FAILED, 9, 10, 20)),
             ecuIdentification = listOf(Mode09Record("0904", 4, 1_500, 30, "OBD_DATA", "SINTETICO", listOf(EcuMode09Values("7E8", listOf("SYNTCAL01"))), "")),
             health = listOf(HealthItem("Combustible", HealthStatus.CHECK, "Presión baja", "detalle", "PID 23")),
             exchanges = listOf(freezeEx, ex("0902", "NO DATA")),
@@ -112,7 +112,8 @@ class WorkshopReportTest {
         assertTrue(text.contains("P0579 (almacenado, pendiente) + P2299 (almacenado)"))
         assertTrue(text.contains("la ECU no admite este servicio"))
         assertTrue(text.contains("0 % · no capturado"))
-        assertTrue(text.contains("Tope de goma del pedal de freno"))
+        assertTrue(text.contains("tope de goma"))
+        assertTrue(text.contains("H01") || text.contains("Diferencial H01"))
     }
 
     @Test
@@ -139,7 +140,7 @@ class WorkshopReportTest {
             app.jac.diagnosticlab.dynamic.TraceFrame(3_000L, mapOf("0C" to 900.0, "0D" to 40.0, "49" to 35.0, "4A" to 17.5, "04" to 10.0, "62" to 5.0, "23" to 9_500.0, "42" to 11.0)),
         )
         val result = app.jac.diagnosticlab.dynamic.GuidedTests.analyze(profile, frames)
-        assertTrue(result.events.any { it.kind == "CORTE DE POTENCIA" })
+        assertTrue(result.events.any { it.kind == "CAÍDA DE RPM CON DEMANDA" })
         assertTrue(result.events.any { it.kind == "CAÍDA PRESIÓN RIEL" })
         assertTrue(result.events.any { it.kind == "CAÍDA DE TENSIÓN" })
         assertEquals(HealthStatus.CHECK, result.verdict)

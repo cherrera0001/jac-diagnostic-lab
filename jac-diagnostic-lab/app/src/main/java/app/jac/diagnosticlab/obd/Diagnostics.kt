@@ -63,6 +63,32 @@ object ReadinessDecoder {
 
 /* ───────────────────────── Mode 06: resultados de pruebas a bordo ───────────────────────── */
 
+/**
+ * Estado de integridad Mode 06 (SPEC-037 / ADR-003).
+ * Una respuesta inválida es problema de calidad de datos, no necesariamente avería del vehículo.
+ */
+enum class Mode06Status(val label: String) {
+    PASSED("OK"),
+    FAILED("FUERA"),
+    NOT_SUPPORTED("NO SOPORTADO"),
+    NOT_COMPLETED("NO COMPLETADO"),
+    UNKNOWN_UNIT("UASID DESCONOCIDO"),
+    INVALID_RANGE("RANGO INVÁLIDO"),
+    INCOMPATIBLE_VEHICLE_PROFILE("PERFIL INCOMPATIBLE"),
+    TRUNCATED_RESPONSE("RESPUESTA TRUNCADA"),
+    MALFORMED_RESPONSE("RESPUESTA MALFORMADA"),
+    INSUFFICIENT_EVIDENCE("EVIDENCIA INSUFICIENTE"),
+    ;
+
+    /** Solo FAILED es candidato a alerta mecánica/autoprueba del vehículo. */
+    val isVehicleFaultCandidate: Boolean get() = this == FAILED
+
+    val isDataQualityIssue: Boolean
+        get() = this == UNKNOWN_UNIT || this == INVALID_RANGE || this == INCOMPATIBLE_VEHICLE_PROFILE ||
+            this == TRUNCATED_RESPONSE || this == MALFORMED_RESPONSE || this == INSUFFICIENT_EVIDENCE ||
+            this == NOT_COMPLETED || this == NOT_SUPPORTED
+}
+
 data class Mode06Result(
     val mid: Int,
     val tid: Int,
@@ -72,11 +98,15 @@ data class Mode06Result(
     val min: Double,
     val max: Double,
     val unit: String,
-    val passed: Boolean,
+    val status: Mode06Status,
     val rawValue: Int,
     val rawMin: Int,
     val rawMax: Int,
-)
+    val unitKnown: Boolean = true,
+) {
+    /** Compat: solo true si el status es PASSED. No usar para alertas de Health/PDF. */
+    val passed: Boolean get() = status == Mode06Status.PASSED
+}
 
 object Mode06Decoder {
     private data class Scale(val factor: Double, val unit: String, val offset: Double = 0.0)
@@ -137,8 +167,11 @@ object Mode06Decoder {
         return PidDecoder.supported(base, p.drop(2).take(4))
     }
 
-    /** ISO 15765-4: `46 [MID TID UASID VH VL MINH MINL MAXH MAXL]×n`. */
-    fun decode(exchange: Exchange): List<Mode06Result> {
+    /**
+     * ISO 15765-4: `46 [MID TID UASID VH VL MINH MINL MAXH MAXL]×n`.
+     * @param cylinderCount cilindros del perfil (T8 diésel = 4). `null` = no evaluar incompatibilidad.
+     */
+    fun decode(exchange: Exchange, cylinderCount: Int? = 4): List<Mode06Result> {
         if (exchange.kind != ResponseKind.OBD_DATA) return emptyList()
         val out = mutableListOf<Mode06Result>()
         for (frame in exchange.frames) {
@@ -151,15 +184,84 @@ object Mode06Decoder {
                 val tid = p[i + 1]
                 val uas = p[i + 2]
                 val signed = uas >= 0x80
-                fun word(k: Int): Int { val v = p[k] * 256 + p[k + 1]; return if (signed && v >= 0x8000) v - 0x10000 else v }
-                val v = word(i + 3); val mn = word(i + 5); val mx = word(i + 7)
-                val scale = scales[uas] ?: Scale(1.0, "UASID 0x%02X".format(uas))
+                fun word(k: Int): Int {
+                    val w = p[k] * 256 + p[k + 1]
+                    return if (signed && w >= 0x8000) w - 0x10000 else w
+                }
+                val v = word(i + 3)
+                val mn = word(i + 5)
+                val mx = word(i + 7)
+                val known = scales[uas]
+                val scale = known ?: Scale(1.0, "UASID 0x%02X".format(uas))
                 fun s(x: Int) = x * scale.factor + scale.offset
-                out += Mode06Result(mid, tid, uas, midName(mid), s(v), s(mn), s(mx), scale.unit, v in mn..mx, v, mn, mx)
+                val status = evaluateStatus(
+                    mid = mid,
+                    uasidKnown = known != null,
+                    rawValue = v,
+                    rawMin = mn,
+                    rawMax = mx,
+                    truncated = frame.truncated,
+                    cylinderCount = cylinderCount,
+                )
+                out += Mode06Result(
+                    mid = mid,
+                    tid = tid,
+                    uasid = uas,
+                    monitorName = midName(mid),
+                    value = s(v),
+                    min = s(mn),
+                    max = s(mx),
+                    unit = scale.unit,
+                    status = status,
+                    rawValue = v,
+                    rawMin = mn,
+                    rawMax = mx,
+                    unitKnown = known != null,
+                )
                 i += 9
+            }
+            if (i < p.size && i + 9 > p.size) {
+                val mid = p.getOrNull(i) ?: 0
+                val tid = p.getOrNull(i + 1) ?: 0
+                val uas = p.getOrNull(i + 2) ?: 0
+                out += Mode06Result(
+                    mid = mid,
+                    tid = tid,
+                    uasid = uas,
+                    monitorName = midName(mid),
+                    value = 0.0,
+                    min = 0.0,
+                    max = 0.0,
+                    unit = "",
+                    status = if (frame.truncated) Mode06Status.TRUNCATED_RESPONSE else Mode06Status.MALFORMED_RESPONSE,
+                    rawValue = 0,
+                    rawMin = 0,
+                    rawMax = 0,
+                    unitKnown = false,
+                )
             }
         }
         return out
+    }
+
+    fun evaluateStatus(
+        mid: Int,
+        uasidKnown: Boolean,
+        rawValue: Int,
+        rawMin: Int,
+        rawMax: Int,
+        truncated: Boolean = false,
+        cylinderCount: Int? = 4,
+    ): Mode06Status {
+        if (truncated) return Mode06Status.TRUNCATED_RESPONSE
+        if (!uasidKnown) return Mode06Status.UNKNOWN_UNIT
+        if (rawMin > rawMax) return Mode06Status.INVALID_RANGE
+        if (rawValue == 0 && rawMin == 0 && rawMax == 0) return Mode06Status.INSUFFICIENT_EVIDENCE
+        if (mid in 0xA2..0xAD && cylinderCount != null) {
+            val cylinder = mid - 0xA1
+            if (cylinder > cylinderCount) return Mode06Status.INCOMPATIBLE_VEHICLE_PROFILE
+        }
+        return if (rawValue in rawMin..rawMax) Mode06Status.PASSED else Mode06Status.FAILED
     }
 }
 
