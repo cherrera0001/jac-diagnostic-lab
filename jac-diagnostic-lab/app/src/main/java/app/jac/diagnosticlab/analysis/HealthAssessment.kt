@@ -233,16 +233,39 @@ object HealthAssessment {
             } else add("Emisiones", HealthStatus.INFO, "NOx B1S1 ${f(it, 0)} ppm", "Referencia para seguimiento.", "PID 83")
         }
 
-        // ── Mode 06
+        // ── Mode 06 (SPEC-037: solo FAILED es alerta de vehículo; el resto es calidad de dato)
         if (input.mode06.isNotEmpty()) {
-            val failed = input.mode06.filter { !it.passed }
-            if (failed.isEmpty()) {
-                add("Autopruebas", HealthStatus.OK, "${input.mode06.size} pruebas a bordo dentro de límite", "Mode 06: todas entre mínimo y máximo.", "Mode 06")
-            } else {
-                failed.forEach { m ->
-                    add("Autopruebas", HealthStatus.CHECK, "Fuera de límite: ${m.monitorName} (TID 0x%02X)".format(m.tid),
-                        "Valor ${f(m.value, 3)} ${m.unit}, límites ${f(m.min, 3)}…${f(m.max, 3)}.", "Mode 06 MID 0x%02X".format(m.mid))
-                }
+            val vehicleFails = input.mode06.filter { it.status.isVehicleFaultCandidate }
+            val dataIssues = input.mode06.filter { it.status.isDataQualityIssue }
+            when {
+                vehicleFails.isEmpty() && dataIssues.isEmpty() ->
+                    add("Autopruebas", HealthStatus.OK, "${input.mode06.size} pruebas a bordo dentro de límite", "Mode 06: todas PASSED.", "Mode 06")
+                vehicleFails.isEmpty() ->
+                    add(
+                        "Autopruebas",
+                        HealthStatus.INFO,
+                        "${dataIssues.size} resultado(s) Mode 06 no evaluables como falla",
+                        "Estados: ${dataIssues.map { it.status.label }.distinct().joinToString()}. No son avería confirmada.",
+                        "Mode 06 calidad",
+                    )
+            }
+            vehicleFails.forEach { m ->
+                add(
+                    "Autopruebas",
+                    HealthStatus.CHECK,
+                    "Fuera de límite: ${m.monitorName} (TID 0x%02X)".format(m.tid),
+                    "Valor ${f(m.value, 3)} ${m.unit}, límites ${f(m.min, 3)}…${f(m.max, 3)}. Status ${m.status.label}.",
+                    "Mode 06 MID 0x%02X".format(m.mid),
+                )
+            }
+            dataIssues.take(6).forEach { m ->
+                add(
+                    "Autopruebas",
+                    HealthStatus.INFO,
+                    "Calidad Mode 06: ${m.monitorName} → ${m.status.label}",
+                    "MID 0x%02X TID 0x%02X UASID 0x%02X. Bytes raw v/min/max=${m.rawValue}/${m.rawMin}/${m.rawMax}.".format(m.mid, m.tid, m.uasid),
+                    "Mode 06 integridad",
+                )
             }
         }
 

@@ -172,18 +172,19 @@ object WorkshopReport {
         "Alternador, masas del motor y chasis, bornes.",
     ))
     private val brake = DtcHint(
-        "La ECU vio el freno en conflicto con el acelerador o con el mando de crucero. En diésel con interruptor de freno de doble contacto, " +
-            "P0579 suele ser la plausibilidad entre los dos contactos y P2299 la presencia simultánea de freno y acelerador. Que aparezcan juntos " +
-            "apunta primero al interruptor de freno (desajuste, tope de goma del pedal, conector) antes que al pedal del acelerador.",
+        "P0579 (definición genérica SAE J2012): circuito de entrada A del mando multifunción de control crucero, rango/rendimiento — " +
+            "no atribuye sola el interruptor de freno sin calibración JAC. P2299: posición incompatible freno/acelerador. " +
+            "La evidencia OBD genérica es compatible con un conflicto de pedales, crucero o limitación electrónica de par; " +
+            "no confirma causa raíz. Ver diferencial H01–H12.",
         listOf(0x49, 0x4A, 0x0C, 0x0D, 0x04, 0x61),
         listOf(
-            "Luces de freno: comprobar que encienden al primer milímetro de pedal y apagan al soltar.",
-            "Interruptor de freno de doble contacto: con multímetro, un contacto cerrado y el otro abierto en reposo; se invierten al pisar. Ambos deben cambiar a la vez.",
-            "Tope de goma del pedal de freno: si falta o está roto, el émbolo del interruptor queda a medio camino. Es una causa muy común.",
-            "Ajuste del interruptor contra el pedal y estado del conector (pines abiertos, humedad).",
-            "Pedal del acelerador: las dos pistas (PID 49 y 4A) deben moverse en proporción fija. Prueba «Freno contra acelerador» de la app.",
-            "Mando de crucero en el volante (si existe): botones pegados o humedad.",
-            "No probar el corte de potencia circulando.",
+            "H01/H02: luces de freno e interruptor (ajuste, tope de goma) con multímetro — no hay PID de freno.",
+            "H03: conector y cableado del interruptor (humedad, pines).",
+            "H04: pistas APP D/E (PID 49/4A) en prueba «Pedales» / freno contra acelerador.",
+            "H05: referencia 5 V y masas de sensores.",
+            "H07: mando de crucero en el volante (si existe).",
+            "H08: no provocar el corte en vía pública (SAFE-001).",
+            "H12: descartar error de adaptador/parser si hay PARTIAL/UNABLE_TO_CONNECT en la sesión.",
         ),
     )
     private val pedal = DtcHint("Pistas del pedal del acelerador no coinciden.", listOf(0x49, 0x4A, 0x11), listOf(
@@ -246,6 +247,30 @@ object WorkshopReport {
      * de hipótesis (corte de torque/potencia tipo brake override P0579/P2299 vs. apagado total de motor
      * por caída de presión de riel 0x23 o tensión ECU 0x42), y determina si recomendar el Set Crítico de 8 PIDs.
      */
+    /** SPEC-037 R5 — hipótesis abiertas; ninguna es causa raíz confirmada solo por DTC. */
+    fun differentialH01H12Rows(i: WorkshopInput): List<List<String>> {
+        val codes = codes(i).map { it.first }.toSet()
+        val hasBrakeCodes = codes.any { it == "P0579" || it == "P2299" || it == "P0571" }
+        val linkBad = i.exchanges.count { it.kind.name.contains("UNABLE") || it.kind.name.contains("PARTIAL") || it.kind.name.contains("DISCONNECT") }
+        val mode06Bad = i.mode06.count { it.status.isDataQualityIssue }
+        fun open(favor: String, missing: String) = "ABIERTA — a favor: $favor · falta: $missing"
+        fun insuf(missing: String) = "INSUFICIENTE — falta: $missing"
+        return listOf(
+            listOf("H01", "Interruptor pedal de freno", if (hasBrakeCodes) open("P2299/P0579 genéricos", "multímetro ON/OFF") else insuf("DTC freno/APP")),
+            listOf("H02", "Desajuste / tope interruptor", if (hasBrakeCodes) open("síntoma + DTC", "inspección mecánica") else insuf("inspección")),
+            listOf("H03", "Conector/cableado freno", insuf("continuidad / diagramas JAC no públicos")),
+            listOf("H04", "APP pistas D/E", open("PID 49/4A si leídos", "prueba Pedales / osciloscopio")),
+            listOf("H05", "Referencia 5 V y masas", insuf("multímetro en sensores")),
+            listOf("H06", "Interruptor embrague", insuf("no hay PID; medir en banco")),
+            listOf("H07", "Mando crucero (P0579 J2012)", if ("P0579" in codes) open("P0579 presente", "confirmación JAC") else insuf("P0579")),
+            listOf("H08", "Brake override / limitación par", if (hasBrakeCodes) open("síntoma + P2299", "par 0x62 en evento") else insuf("captura crítica")),
+            listOf("H09", "Presión combustible", insuf("correlacionar 0x23/0x59/0x6D con timestamps")),
+            listOf("H10", "Alimentación ECU / reinicio", insuf("caída 0x42 + osciloscopio")),
+            listOf("H11", "Comunicación entre módulos", if (linkBad > 0) open("$linkBad intercambios débiles", "repetir quieto") else insuf("buses propietarios")),
+            listOf("H12", "Error adquisición/parser/adaptador", if (mode06Bad > 0 || linkBad > 0) open("Mode06 calidad=$mode06Bad / link=$linkBad", "repetir con enlace estable") else insuf("sesión limpia")),
+        )
+    }
+
     fun buildDifferentialDiagnosis(i: WorkshopInput): DifferentialDiagnosis {
         val codeSet = codes(i).map { it.first }.toSet()
         val byPid = i.signals.groupBy { it.pid }
@@ -266,7 +291,9 @@ object WorkshopReport {
         val torqueLive = liveVal(0x62)
 
         val allEvents = i.tests.flatMap { it.events }
-        val torqueCutEvents = allEvents.filter { it.kind == "CORTE DE POTENCIA" || it.kind == "CORTE POR FRENO" }
+        val torqueCutEvents = allEvents.filter {
+            it.kind == "CAÍDA DE RPM CON DEMANDA" || it.kind == "CORTE DE POTENCIA" || it.kind == "CORTE POR FRENO"
+        }
         val stallEvents = allEvents.filter { it.kind == "MOTOR DETENIDO" || it.kind.startsWith("CAÍDA BRUSCA") }
         val railDropEvents = allEvents.filter { it.kind == "CAÍDA PRESIÓN RIEL" }
         val voltDropEvents = allEvents.filter { it.kind == "CAÍDA DE TENSIÓN" }
@@ -421,10 +448,35 @@ object WorkshopReport {
                         frozen(0x05)?.let { "refrigerante $it" }).joinToString(", ")
                     add(Para("Cuando se guardó $freezeDtc: $ctx.", Tone.INFO))
                 }
-                if (cleared != null && cleared < 2000) add(Para("Los códigos se borraron hace ${cleared.toLong()} km y volvieron: la falla es persistente, no un evento aislado.", Tone.ATTENTION))
+                if (cleared != null && cleared < 2000) {
+                    add(
+                        Para(
+                            "Existen códigos almacenados después del último borrado registrado hace ${cleared.toLong()} km. " +
+                                "No se dispone necesariamente de evidencia que demuestre que son los mismos códigos anteriores ni que el evento sea el mismo.",
+                            Tone.ATTENTION,
+                        ),
+                    )
+                }
                 if (hint != null) add(Steps("Qué revisar, en este orden", hint.checks))
-                if (hint === brake) add(Para("Límite del OBD genérico: el estado del interruptor de freno no es un dato estándar J1979. Este adaptador no puede leerlo; " +
-                    "la prueba «Freno contra acelerador» de la app muestra si la ECU recibe el freno.", Tone.MUTED))
+                if (hint === brake) {
+                    add(
+                        Para(
+                            "Límite del OBD genérico: el estado del interruptor de freno no es un dato estándar J1979. " +
+                                "Este adaptador no puede leerlo; las pruebas guiadas solo muestran correlaciones APP/RPM/carga.",
+                            Tone.MUTED,
+                        ),
+                    )
+                    add(Para("Diferencial H01–H12 (SPEC-037)", Tone.INFO, bold = true))
+                    val hRows = differentialH01H12Rows(i)
+                    add(
+                        Table(
+                            headers = listOf("Id", "Hipótesis", "Estado"),
+                            weights = listOf(0.6f, 3.2f, 2.2f),
+                            rows = hRows,
+                            tones = hRows.map { Tone.INFO },
+                        ),
+                    )
+                }
             }
             i.tests.filter { it.testId == "BRAKE" }.maxByOrNull { it.startedAtMs }?.let { add(Para("Prueba freno contra acelerador (${t(it.startedAtMs)}): ${it.summary}", tone(it.verdict), bold = true)) }
 
@@ -540,9 +592,28 @@ object WorkshopReport {
         })
 
         sections += Section(++n, "Pruebas a bordo (Mode 06)", listOf(
-            if (i.mode06.isEmpty()) Para("La ECU no entregó resultados Mode 06.") else Table(listOf("MID/TID", "Monitor", "Valor", "Mín", "Máx", "Resultado"), listOf(0.9f, 2.2f, 1.0f, 0.8f, 0.8f, 0.9f),
-                i.mode06.map { listOf("${hex(it.mid)}/${hex(it.tid)}", it.monitorName, "${num(it.value)} ${it.unit}".trim(), num(it.min), num(it.max), if (it.passed) "OK" else "FUERA") },
-                i.mode06.map { if (it.passed) null else Tone.CHECK }),
+            if (i.mode06.isEmpty()) Para("La ECU no entregó resultados Mode 06.") else Table(
+                listOf("MID/TID", "Monitor", "Valor", "Mín", "Máx", "Estado"),
+                listOf(0.9f, 2.0f, 0.9f, 0.7f, 0.7f, 1.2f),
+                i.mode06.map {
+                    listOf(
+                        "${hex(it.mid)}/${hex(it.tid)}",
+                        it.monitorName,
+                        "${num(it.value)} ${it.unit}".trim(),
+                        num(it.min),
+                        num(it.max),
+                        it.status.label,
+                    )
+                },
+                i.mode06.map {
+                    when {
+                        it.status.isVehicleFaultCandidate -> Tone.CHECK
+                        it.status.isDataQualityIssue -> Tone.INFO
+                        else -> null
+                    }
+                },
+            ),
+            Para("Los estados de calidad (UASID desconocido, rango inválido, perfil incompatible, truncado) no son avería mecánica confirmada.", Tone.MUTED),
         ))
 
         i.narrative?.takeIf { it.hasContent }?.let { nar ->

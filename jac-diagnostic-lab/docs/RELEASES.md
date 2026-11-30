@@ -2,6 +2,17 @@
 
 Los **milestones** de GitHub organizan el trabajo. La **APK** se publica en **Releases** (GitHub no adjunta binarios a un milestone).
 
+## v1.22.0 — SPEC-037 PR-1: integridad Mode 06 + diferencial H01–H12
+
+- **Tag (candidato):** `v1.22.0`
+- **versionCode:** 43
+- **Fecha:** 2026-11-30
+- **APK:** `dist/jac-diagnostic-lab-1.22.0-debug.apk` (+ `.sha256`)
+- **SHA-256:** `2d6459ad4206837d40e38546cf131e170d43674a4c85dc4e46c521d2be564532`
+- **Estado:** `SOFTWARE_VERIFIED` (tests/lint/assemble). `VEHICLE_VALIDATION_PENDING` (sin ADB). Informe 30-nov PDF: brecha abierta.
+
+Mode06Status (ADR-003), Health/PDF/UI no tratan calidad Mode 06 como falla mecánica, wording de persistencia, H01–H12, rename ROAD, fixture `case-2026-11-30`.
+
 ## v1.19.0 — SPEC-034 R7–R11: Combustible estimado, captura continua en 2º plano, Set Crítico de 8 PIDs y Diagnóstico Diferencial
 
 - **Tag:** `v1.19.0`

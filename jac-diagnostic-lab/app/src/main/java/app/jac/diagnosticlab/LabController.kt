@@ -1339,7 +1339,7 @@ class LabController(private val app: Application) {
             }
             val m06 = mids.filter { !Mode06Decoder.isSupportMid(it) }.sorted()
                 .flatMap { Mode06Decoder.decode(current.exchange("06%02X".format(it), 6000)) }
-            trace("MODE06 mids=${mids.size} resultados=${m06.size} fuera=${m06.count { !it.passed }}")
+            trace("MODE06 mids=${mids.size} resultados=${m06.size} fuera=${m06.count { it.status.isVehicleFaultCandidate }} calidad=${m06.count { it.status.isDataQualityIssue }}")
             var mode06 = m06
             val truncated = current.exchanges.any { ex -> ex.command.startsWith("06") && ex.frames.any { it.truncated } }
             val onlyEngine = current.exchanges.flatMap { it.frames }.mapNotNull { it.header }.all { it == "7E8" }
@@ -1754,7 +1754,23 @@ class LabController(private val app: Application) {
             "readiness" to st.readiness?.let { r -> linkedMapOf("milOn" to r.milOn, "dtcCount" to r.dtcCount, "diesel" to r.compressionIgnition, "monitors" to r.monitors.map { mapOf("name" to it.name, "state" to it.state.name) }) },
             "readinessThisCycle" to st.readinessCycle?.monitors?.map { mapOf("name" to it.name, "state" to it.state.name) },
             "signals" to st.scanSignals.map { linkedMapOf("key" to it.key, "pid" to "%02X".format(it.pid), "name" to it.name, "value" to it.value, "unit" to it.unit, "text" to it.text) },
-            "mode06" to st.mode06.map { linkedMapOf("mid" to "%02X".format(it.mid), "tid" to "%02X".format(it.tid), "uasid" to "%02X".format(it.uasid), "monitor" to it.monitorName, "value" to it.value, "min" to it.min, "max" to it.max, "unit" to it.unit, "passed" to it.passed) },
+            "mode06" to st.mode06.map {
+                linkedMapOf(
+                    "mid" to "%02X".format(it.mid),
+                    "tid" to "%02X".format(it.tid),
+                    "uasid" to "%02X".format(it.uasid),
+                    "monitor" to it.monitorName,
+                    "value" to it.value,
+                    "min" to it.min,
+                    "max" to it.max,
+                    "unit" to it.unit,
+                    "status" to it.status.name,
+                    "passed" to it.passed,
+                    "rawValue" to it.rawValue,
+                    "rawMin" to it.rawMin,
+                    "rawMax" to it.rawMax,
+                )
+            },
             "vehicleInfo" to st.vehicleInfo?.let { v -> linkedMapOf("calid" to v.calibrationIds, "cvn" to v.cvns, "ecuName" to v.ecuName, "ipt" to v.inUsePerformance.map { mapOf("name" to it.first, "count" to it.second) }) },
             "profile" to st.profile?.let { p -> profileMap(p, st.profileCoverage) },
             "ecuIdentification" to st.ecuIdentification.map { EcuIdentification.toMap(it) },
@@ -1785,7 +1801,7 @@ class LabController(private val app: Application) {
             st.scanSignals.forEach { s -> add("  %s %s = %s %s".format(s.key, s.name, s.text ?: s.value?.let { "%.3f".format(it) } ?: "—", s.unit)) }
             if (st.mode06.isNotEmpty()) {
                 add("-- Mode 06 --")
-                st.mode06.forEach { m -> add("  %s TID %02X: %.3f %s [%.3f…%.3f] %s".format(m.monitorName, m.tid, m.value, m.unit, m.min, m.max, if (m.passed) "OK" else "FUERA")) }
+                st.mode06.forEach { m -> add("  %s TID %02X: %.3f %s [%.3f…%.3f] %s".format(m.monitorName, m.tid, m.value, m.unit, m.min, m.max, m.status.label)) }
             }
             st.profile?.let { p ->
                 add("-- Perfil (${p.catalogVersion}) --")

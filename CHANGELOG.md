@@ -1,5 +1,15 @@
 # Changelog
 
+## v1.22.0 — 2026-11-30 (JAC Diagnostic Lab) — SPEC-037 PR-1: integridad Mode 06
+
+Origen: auditoría `docs/audits/2026-11-30-diagnostic-integrity.md`. Spec `specs/037-diagnostic-integrity/`, ADR-003.
+
+- **Mode06Status (`obd/Diagnostics.kt`):** `PASSED`/`FAILED`/calidad (`UNKNOWN_UNIT`, `INVALID_RANGE`, `INCOMPATIBLE_VEHICLE_PROFILE`, truncado/malformado, evidencia insuficiente). `passed` queda derivado solo de `PASSED`.
+- **Health / PDF / UI / JSON:** solo `FAILED` cuenta como avería de vehículo; el resto es calidad de dato.
+- **P0579/P2299:** wording de persistencia sin inferir el mismo evento; tabla diferencial H01–H12; evento ROAD «CAÍDA DE RPM CON DEMANDA».
+- **Fixture** `case-2026-11-30` + tests Mode 06. Informe PDF 30-nov aún ausente (`BRECHA`).
+- Versión `1.22.0` (`versionCode` 43). **VEHICLE_VALIDATION_PENDING** (sin ADB en esta sesión).
+
 ## v1.21.0 — 2026-11-28 (JAC Diagnostic Lab) — SPEC-036: capacidades de la herramienta de PC en la app
 
 Origen: sesión con `tools/pc_obd.py` y `tools/web_obd.py` (PC por BLE). Especificación en `specs/036-pc-capabilities-in-app/spec.md`.

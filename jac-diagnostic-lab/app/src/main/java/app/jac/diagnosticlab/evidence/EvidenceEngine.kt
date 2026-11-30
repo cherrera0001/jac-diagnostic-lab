@@ -415,7 +415,7 @@ object EvidenceEngine {
                 key = "%02X/%02X".format(m.mid, m.tid),
                 label = m.monitorName,
                 value = m.value,
-                textValue = if (m.passed) "PASSED" else "OUT_OF_LIMIT",
+                textValue = m.status.name,
                 unit = m.unit.ifBlank { null },
                 rawBytes = ex?.raw ?: "raw=${m.rawValue} min=${m.rawMin} max=${m.rawMax}",
                 timestampMs = ex?.atEpochMs ?: captureTs,
